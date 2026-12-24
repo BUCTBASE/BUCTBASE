@@ -1,0 +1,275 @@
+name: Deploy lightweight homepage to GitHub Pages
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "README.md"
+      - "LOGO.png"
+      - "BUCTBASE.svg"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout lightweight site files
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            /README.md
+            /LOGO.png
+            /BUCTBASE.svg
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Build static homepage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import html
+          import json
+          import os
+          import re
+          import shutil
+          import urllib.request
+          from pathlib import Path
+
+          out = Path("_site")
+          out.mkdir(parents=True, exist_ok=True)
+
+          md = Path("README.md").read_text(encoding="utf-8")
+          # Fallback in case README.md has an unclosed or lowercase logo.png tag
+          md = re.sub(
+              r'<img\s+src="logo\.png"\s*$',
+              '<img src="LOGO.png" alt="BUCTBASE Logo" width="180">',
+              md,
+              flags=re.IGNORECASE | re.MULTILINE,
+          )
+          md = re.sub(
+              r'src="logo\.png"',
+              'src="LOGO.png"',
+              md,
+              flags=re.IGNORECASE,
+          )
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "BUCTBASE/BUCTBASE")
+          token = os.environ.get("GITHUB_TOKEN", "")
+          payload = json.dumps({"text": md, "mode": "gfm", "context": repo}).encode("utf-8")
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Content-Type": "application/json",
+              "User-Agent": "buctbase-pages-builder",
+          }
+          if token:
+              headers["Authorization"] = f"Bearer {token}"
+
+          req = urllib.request.Request(
+              "https://api.github.com/markdown",
+              data=payload,
+              headers=headers,
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              body_html = resp.read().decode("utf-8")
+
+          repo_url = f"https://github.com/{repo}"
+          page = f"""<!doctype html>
+          <html lang="zh-CN">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>BUCTBASE - 北京化工大学课程资料整理开源项目</title>
+            <meta name="description" content="北京化工大学课程资料共享计划（GitHub 仓库轻量化首页）">
+            <link rel="icon" type="image/png" href="LOGO.png">
+            <style>
+              :root {{
+                --bg: #f6f8fa;
+                --card: #ffffff;
+                --text: #1f2328;
+                --muted: #656d76;
+                --border: #d0d7de;
+                --accent: #0969da;
+                --accent-hover: #0550ae;
+                --code-bg: #eff1f3;
+              }}
+              @media (prefers-color-scheme: dark) {{
+                :root {{
+                  --bg: #0d1117;
+                  --card: #161b22;
+                  --text: #e6edf3;
+                  --muted: #8b949e;
+                  --border: #30363d;
+                  --accent: #58a6ff;
+                  --accent-hover: #79c0ff;
+                  --code-bg: #21262d;
+                }}
+              }}
+              * {{ box-sizing: border-box; }}
+              body {{
+                margin: 0;
+                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+                background: var(--bg);
+                color: var(--text);
+                line-height: 1.65;
+              }}
+              .topbar {{
+                border-bottom: 1px solid var(--border);
+                background: var(--card);
+              }}
+              .topbar-inner {{
+                max-width: 920px;
+                margin: 0 auto;
+                padding: 12px 20px;
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 12px;
+                flex-wrap: wrap;
+              }}
+              .brand {{
+                display: inline-flex;
+                align-items: center;
+                gap: 10px;
+                color: var(--text);
+                text-decoration: none;
+                font-weight: 700;
+                font-size: 16px;
+              }}
+              .brand img {{
+                width: 28px;
+                height: 28px;
+                border-radius: 6px;
+                object-fit: contain;
+              }}
+              .btn {{
+                display: inline-block;
+                padding: 7px 14px;
+                border-radius: 6px;
+                background: var(--accent);
+                color: #ffffff;
+                text-decoration: none;
+                font-size: 14px;
+                font-weight: 600;
+              }}
+              .btn:hover {{
+                background: var(--accent-hover);
+              }}
+              main {{
+                max-width: 920px;
+                margin: 24px auto;
+                padding: 0 20px;
+              }}
+              article.markdown-body {{
+                background: var(--card);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 32px 36px;
+                overflow-wrap: anywhere;
+              }}
+              article.markdown-body img {{
+                max-width: 100%;
+                height: auto;
+              }}
+              article.markdown-body h1, article.markdown-body h2 {{
+                border-bottom: 1px solid var(--border);
+                padding-bottom: 0.3em;
+              }}
+              article.markdown-body a {{
+                color: var(--accent);
+                text-decoration: none;
+              }}
+              article.markdown-body a:hover {{
+                text-decoration: underline;
+              }}
+              article.markdown-body blockquote {{
+                margin: 16px 0;
+                padding: 0 1em;
+                color: var(--muted);
+                border-left: 4px solid var(--border);
+              }}
+              article.markdown-body code {{
+                padding: 0.2em 0.4em;
+                border-radius: 6px;
+                background: var(--code-bg);
+                font-size: 85%;
+              }}
+              .footer {{
+                max-width: 920px;
+                margin: 0 auto 36px;
+                padding: 0 20px;
+                color: var(--muted);
+                font-size: 13px;
+                text-align: center;
+              }}
+              .footer a {{
+                color: var(--accent);
+                text-decoration: none;
+              }}
+              @media (max-width: 640px) {{
+                article.markdown-body {{
+                  padding: 20px;
+                }}
+              }}
+            </style>
+          </head>
+          <body>
+            <header class="topbar">
+              <div class="topbar-inner">
+                <a class="brand" href="{html.escape(repo_url)}">
+                  <img src="LOGO.png" alt="BUCTBASE">
+                  <span>BUCTBASE</span>
+                </a>
+                <a class="btn" href="{html.escape(repo_url)}">前往 GitHub 浏览课程资料 →</a>
+              </div>
+            </header>
+            <main>
+              <article class="markdown-body">
+          {body_html}
+              </article>
+            </main>
+            <footer class="footer">
+              本页面仅发布轻量项目首页，课程资料请前往 <a href="{html.escape(repo_url)}">{html.escape(repo)}</a> 仓库浏览与下载。
+            </footer>
+          </body>
+          </html>
+          """
+          (out / "index.html").write_text(page, encoding="utf-8")
+
+          for asset in ("LOGO.png", "BUCTBASE.svg"):
+              p = Path(asset)
+              if p.is_file():
+                  shutil.copy2(p, out / asset)
+          PY
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
